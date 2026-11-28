@@ -44,6 +44,7 @@ export const RULES = {
   fallDamagePerBlock: 9,
   crystalsToWin: 10,
   crystalCount: 10,
+  beaconRadius: 3, // how close to the Beacon a lit player must stand to win
   seedsPerFlower: 1,
   startingSeeds: 8,
 };

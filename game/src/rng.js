@@ -1,7 +1,8 @@
 // Deterministic randomness for the world: a small seeded generator plus value noise, so the same
 // seed always grows the same set of islands, and nothing depends on Math.random for terrain.
 export function makeRng(seed) {
-  let state = seed >>> 0 || 0x9e3779b9;
+  // A zero state would make every draw the same; the odd constant keeps the stream moving.
+  let state = (seed >>> 0) || 0x9e3779b9;
   return function next() {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = state;
@@ -20,7 +21,7 @@ export function hashString(text) {
   return h >>> 0;
 }
 
-// Hash-based lattice noise: no tables to carry, stable across runs.
+// Hash-based lattice noise: no tables to carry, and the same answer on every run.
 function hash2(x, y, seed) {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(seed | 0, 2246822519);
   h = Math.imul(h ^ (h >>> 13), 1274126177);

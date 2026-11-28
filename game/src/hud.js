@@ -28,6 +28,8 @@ export class Hud {
     this.overTime = el('over-time');
     this.slots = [];
     this.toastTimer = 0;
+    // Last values written to the DOM: the frame loop runs at 60 fps, the numbers change rarely.
+    this.shown = {};
     // Toasts are the only running commentary, so let a screen reader hear them.
     this.toast?.setAttribute('aria-live', 'polite');
     this.buildHotbar();
@@ -35,12 +37,20 @@ export class Hud {
 
   buildHotbar() {
     this.hotbar.innerHTML = '';
-    HOTBAR.forEach((entry, i) => {
+    this.slots = HOTBAR.map((entry, i) => {
       const slot = document.createElement('div');
       slot.className = 'slot';
-      slot.innerHTML = `<span class="num">${i + 1}</span><span class="swatch" style="background:${entry.swatch}"></span><span>${entry.name}</span>`;
+      const num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = String(i + 1);
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = entry.swatch;
+      const name = document.createElement('span');
+      name.textContent = entry.name;
+      slot.append(num, swatch, name);
       this.hotbar.appendChild(slot);
-      this.slots.push(slot);
+      return slot;
     });
     this.select(0);
   }
@@ -83,21 +93,28 @@ export class Hud {
     this.crosshair.classList.toggle('on', on);
   }
 
+  // Only touch a node when its text actually differs, so idle frames do no layout work.
+  set(key, node, text) {
+    if (this.shown[key] === text) return;
+    this.shown[key] = text;
+    node.textContent = text;
+  }
+
   update(state) {
-    this.hpText.textContent = String(Math.round(state.health));
+    this.set('hp', this.hpText, String(Math.round(state.health)));
     const ratio = Math.max(0, Math.min(1, state.health / state.maxHealth));
     this.hpFill.style.width = `${ratio * 100}%`;
     this.hpFill.classList.toggle('hurt', ratio < 0.45);
-    this.scoreText.textContent = String(state.score);
-    this.bloomText.textContent = `${state.blooms} bloom${state.blooms === 1 ? '' : 's'}`;
-    this.blocksText.textContent = String(state.mined);
-    this.timeText.textContent = formatTime(state.time);
-    this.crystalText.textContent = `${state.crystals} / ${state.crystalGoal}`;
+    this.set('score', this.scoreText, String(state.score));
+    this.set('blooms', this.bloomText, `${state.blooms} bloom${state.blooms === 1 ? '' : 's'}`);
+    this.set('mined', this.blocksText, String(state.mined));
+    this.set('time', this.timeText, formatTime(state.time));
+    this.set('crystals', this.crystalText, `${state.crystals} / ${state.crystalGoal}`);
     if (state.lit) {
-      this.beaconLine.textContent = 'Beacon lit - go touch it';
+      this.set('beacon', this.beaconLine, 'Beacon lit - go touch it');
     } else {
       const left = state.crystalGoal - state.crystals;
-      this.beaconLine.textContent = `Dig for ${left} more crystal${left === 1 ? '' : 's'}`;
+      this.set('beacon', this.beaconLine, `Dig for ${left} more crystal${left === 1 ? '' : 's'}`);
     }
   }
 

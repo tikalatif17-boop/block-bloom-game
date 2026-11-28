@@ -84,6 +84,35 @@ export class ChunkRenderer {
     this.meshes = new Map();
   }
 
+  // A restart swaps in a new world, so hand the old chunk buffers back to the driver.
+  dispose() {
+    const { gl } = this;
+    for (const mesh of this.meshes.values()) {
+      gl.deleteVertexArray(mesh.vao);
+      gl.deleteBuffer(mesh.buffer);
+    }
+    this.meshes.clear();
+  }
+
+  // The VAO/attribute layout never changes, so it is set up once per chunk.
+  createMesh() {
+    const { gl } = this;
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const stride = 7 * 4;
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, stride, 20);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 24);
+    return { vao, buffer, count: 0 };
+  }
+
   build(chunkIndex) {
     const { world, gl } = this;
     const size = world.chunk;
@@ -124,21 +153,13 @@ export class ChunkRenderer {
     const data = new Float32Array(verts);
     let mesh = this.meshes.get(chunkIndex);
     if (!mesh) {
-      const vao = gl.createVertexArray();
-      const buffer = gl.createBuffer();
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      const stride = 7 * 4;
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 12);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, stride, 20);
-      gl.enableVertexAttribArray(3);
-      gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 24);
-      mesh = { vao, buffer, count: 0 };
+      mesh = this.createMesh();
       this.meshes.set(chunkIndex, mesh);
+    }
+    // An empty chunk only needs its count cleared; uploading zero bytes would be wasted work.
+    if (data.length === 0) {
+      mesh.count = 0;
+      return mesh;
     }
     gl.bindVertexArray(mesh.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);

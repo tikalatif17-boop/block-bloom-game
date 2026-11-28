@@ -18,13 +18,21 @@ export class SoundBoard {
         this.enabled = false;
         return;
       }
-      this.ctx = new Ctx();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = 0.34;
-      this.master.connect(this.ctx.destination);
-      this.noise = this.makeNoiseBuffer();
+      try {
+        this.ctx = new Ctx();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.34;
+        this.master.connect(this.ctx.destination);
+        this.noise = this.makeNoiseBuffer();
+      } catch {
+        // A locked-down browser can refuse an audio context: play on silently.
+        this.enabled = false;
+        this.ctx = null;
+        this.master = null;
+        return;
+      }
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
   makeNoiseBuffer() {
@@ -46,7 +54,9 @@ export class SoundBoard {
   }
 
   tone({ freq, to, type = 'sine', duration = 0.18, gain = 0.3, delay = 0 }) {
-    if (!this.ready) return;
+    if (!this.ready || !(duration > 0)) return;
+    // Exponential ramps cannot touch zero, so the floor keeps quiet sounds legal.
+    const peak = Math.max(0.0002, gain);
     const t0 = this.now + delay;
     const osc = this.ctx.createOscillator();
     const env = this.ctx.createGain();
@@ -54,7 +64,7 @@ export class SoundBoard {
     osc.frequency.setValueAtTime(freq, t0);
     if (to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t0 + duration);
     env.gain.setValueAtTime(0.0001, t0);
-    env.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+    env.gain.exponentialRampToValueAtTime(peak, t0 + 0.012);
     env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
     osc.connect(env).connect(this.master);
     osc.start(t0);
@@ -62,7 +72,7 @@ export class SoundBoard {
   }
 
   burst({ duration = 0.16, gain = 0.28, filter = 1400, sweep = 0, delay = 0 }) {
-    if (!this.ready || !this.noise) return;
+    if (!this.ready || !this.noise || !(duration > 0)) return;
     const t0 = this.now + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
@@ -72,7 +82,7 @@ export class SoundBoard {
     if (sweep) band.frequency.exponentialRampToValueAtTime(Math.max(80, filter + sweep), t0 + duration);
     band.Q.value = 1.2;
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(gain, t0);
+    env.gain.setValueAtTime(Math.max(0.0002, gain), t0);
     env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
     src.connect(band).connect(env).connect(this.master);
     src.start(t0);

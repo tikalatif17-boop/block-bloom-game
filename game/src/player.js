@@ -118,16 +118,18 @@ export class Player {
       this.highestY = this.pos.y;
       if (fall > RULES.fallDamageAfter) {
         const damage = Math.round((fall - RULES.fallDamageAfter) * RULES.fallDamagePerBlock);
-        this.hurt(damage, 'fall');
-        return 'fall';
+        if (damage > 0) {
+          this.hurt(damage);
+          return 'fall';
+        }
       }
     }
     return null;
   }
 
-  hurt(amount, cause) {
-    this.health = Math.max(0, this.health - amount);
-    return cause;
+  hurt(amount) {
+    this.health = Math.max(0, this.health - Math.max(0, amount));
+    return this.health;
   }
 
   isInVoid() {

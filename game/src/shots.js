@@ -24,8 +24,9 @@ function flattenPlot(world, cx, cz, radius) {
 // Find a roomy, level spot near the middle so the garden reads clearly in a screenshot.
 function findPlot(world, cx, cz) {
   for (let radius = 0; radius < 22; radius += 2) {
-    for (let dz = -radius; dz <= radius; dz += radius * 2 || 1) {
-      for (let dx = -radius; dx <= radius; dx += radius * 2 || 1) {
+    const step = radius * 2 || 1;
+    for (let dz = -radius; dz <= radius; dz += step) {
+      for (let dx = -radius; dx <= radius; dx += step) {
         const x = cx + dx;
         const z = cz + dz;
         const top = world.heightAt(x, z);
@@ -61,8 +62,7 @@ function aim(player, eye, target) {
 function stageGarden(game, plot, variant) {
   const { world, bloom } = game;
   const { x: cx, z: cz, top } = plot;
-  bloom.grown.clear();
-  bloom.growths.clear();
+  bloom.clear();
 
   // Flowers sit in the lawn, not on a slab, so the bed reads as a garden from eye level.
   const flowerBed = [

@@ -21,6 +21,7 @@ export class World {
     this.dirty = new Set();
     this.crystalSpots = new Map(); // "x,y,z" -> true, only world-made crystals count
     this.beacon = { x: 0, y: 0, z: 0 };
+    this.beaconBase = 0;
     this.spawn = { x: 0, y: 0, z: 0 };
     this.generate();
   }
@@ -231,10 +232,9 @@ export class World {
     const usable = islands.filter((island) => this.heightAt(island.x, island.z) > 4);
     let placed = 0;
     let guard = 0;
-    while (placed < RULES.crystalCount && guard < 600) {
+    while (placed < RULES.crystalCount && guard < 600 && usable.length > 0) {
       guard += 1;
       const island = usable[Math.floor(rand() * usable.length)];
-      if (!island) break;
       const angle = rand() * Math.PI * 2;
       const dist = rand() * island.radius * 0.7;
       const x = Math.round(island.x + Math.cos(angle) * dist);
@@ -243,6 +243,23 @@ export class World {
       if (top < 5) continue;
       // Some sit a block under the grassline, the rest are deeper: dig to find them all.
       const y = rand() < 0.45 ? top - 1 : 2 + Math.floor(rand() * Math.max(1, top - 4));
+      if (this.get(x, y, z) !== STONE && this.get(x, y, z) !== DIRT) continue;
+      this.data[this.index(x, y, z)] = CRYSTAL;
+      this.crystalSpots.set(`${x},${y},${z}`, true);
+      placed += 1;
+    }
+
+    // Small worlds can run out of good island ground; the home island hides the rest so the
+    // Beacon can always be lit.
+    const cx = Math.floor(this.sizeX / 2);
+    const cz = Math.floor(this.sizeZ / 2);
+    for (let attempt = 0; placed < RULES.crystalCount && attempt < 800; attempt += 1) {
+      const x = cx + Math.round((rand() * 2 - 1) * 18);
+      const z = cz + Math.round((rand() * 2 - 1) * 18);
+      const top = this.heightAt(x, z);
+      if (top < 8) continue;
+      if (Math.abs(x - cx) <= 3 && Math.abs(z - cz) <= 3) continue;
+      const y = 3 + Math.floor(rand() * (top - 5));
       if (this.get(x, y, z) !== STONE && this.get(x, y, z) !== DIRT) continue;
       this.data[this.index(x, y, z)] = CRYSTAL;
       this.crystalSpots.set(`${x},${y},${z}`, true);

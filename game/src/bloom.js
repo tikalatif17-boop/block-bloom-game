@@ -1,7 +1,7 @@
 // The twist, in code: a Seed block is not a decoration, it is a timer. Left alone it sprouts into
 // Bloomsoil, then decides whether it blooms into a Flower or grows a whole Tree. Harvesting what
 // grew is how the score climbs, and each flower drops a fresh seed to plant again.
-import { FLOWER, WOOD, LEAF, BLOOMSOIL, AIR } from './blocks.js';
+import { FLOWER, WOOD, LEAF, BLOOMSOIL, AIR, SEED } from './blocks.js';
 import { GROWTH, SCORE } from './config.js';
 import { makeRng } from './rng.js';
 
@@ -22,7 +22,11 @@ export class BloomSystem {
   // A seed placed on soil starts growing; anything else just sits there as a block.
   plant(x, y, z) {
     if (this.growths.size >= GROWTH.maxGrowths) return false;
-    this.growths.set(key(x, y, z), { x, y, z, stage: 'seed', t: 0 });
+    // Only a real Seed grows, and a cell already growing keeps its existing timer.
+    if (this.world.get(x, y, z) !== SEED) return false;
+    const k = key(x, y, z);
+    if (this.growths.has(k)) return false;
+    this.growths.set(k, { x, y, z, stage: 'seed', t: 0 });
     return true;
   }
 
@@ -54,6 +58,12 @@ export class BloomSystem {
     return this.harvest(x, y, z);
   }
 
+  // Forget every plant, keeping the score counters: used by a restart and the shot scenes.
+  clear() {
+    this.growths.clear();
+    this.grown.clear();
+  }
+
   update(dt) {
     if (this.growths.size === 0) return;
     this.ticks += dt;
@@ -68,9 +78,15 @@ export class BloomSystem {
   advance(record, finished) {
     const { world } = this;
     const { x, y, z } = record;
+    const k = key(x, y, z);
 
     if (record.stage === 'seed') {
       if (record.t < GROWTH.seedToSprout) return;
+      // The seed may have been dug up or built over while it waited.
+      if (world.get(x, y, z) !== SEED) {
+        finished.push(k);
+        return;
+      }
       record.t = 0;
       record.stage = 'sprout';
       world.set(x, y, z, BLOOMSOIL);
@@ -82,26 +98,26 @@ export class BloomSystem {
       if (record.t < GROWTH.sproutToBloom) return;
       record.t = 0;
       if (world.get(x, y, z) !== BLOOMSOIL) {
-        finished.push(key(x, y, z));
+        finished.push(k);
         return;
       }
       // The seed's own stream, so a replay of the same garden blooms the same way.
       const roll = this.rand();
       if (roll < GROWTH.flowerChance) {
         world.set(x, y, z, FLOWER);
-        this.grown.set(key(x, y, z), 'flower');
+        this.grown.set(k, 'flower');
         this.blooms += 1;
-        finished.push(key(x, y, z));
+        finished.push(k);
         this.events.onBloom?.({ x, y, z, kind: 'flower' });
       } else if (roll < GROWTH.flowerChance + GROWTH.treeChance) {
         world.set(x, y, z, WOOD);
-        this.grown.set(key(x, y, z), 'wood');
+        this.grown.set(k, 'wood');
         record.stage = 'trunk';
         this.trees += 1;
         this.events.onBloom?.({ x, y, z, kind: 'trunk' });
       } else {
         // A sprout that fails: the soil stays, nothing grows from it.
-        finished.push(key(x, y, z));
+        finished.push(k);
         this.events.onWither?.(x, y, z);
       }
       return;
@@ -111,7 +127,7 @@ export class BloomSystem {
       if (record.t < GROWTH.trunkToCrown) return;
       record.t = 0;
       if (world.get(x, y, z) !== WOOD) {
-        finished.push(key(x, y, z));
+        finished.push(k);
         return;
       }
       // Second trunk block, then a crown of leaves above it.
@@ -136,7 +152,7 @@ export class BloomSystem {
           }
         }
       }
-      finished.push(key(x, y, z));
+      finished.push(k);
       this.blooms += 1;
       this.events.onBloom?.({ x, y, z: crownY, kind: 'tree' });
     }

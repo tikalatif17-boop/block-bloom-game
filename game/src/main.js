@@ -38,9 +38,7 @@ if (shotMode) {
 
 document.getElementById('start-btn')?.addEventListener('click', () => game.start());
 document.getElementById('restart-btn')?.addEventListener('click', () => game.restart());
-canvas.addEventListener('click', () => {
-  if (game.state === 'play') game.requestLock();
-});
+// Game already re-locks the pointer on a canvas click; asking twice only earns a rejected request.
 
 let last = performance.now();
 let readyFrames = 0;

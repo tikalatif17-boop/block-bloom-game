@@ -75,13 +75,14 @@ export class Game {
     this.beaconTouched = false;
     this.target = null;
     this.player.reset();
-    this.bloom.growths.clear();
-    this.bloom.grown.clear();
+    this.bloom.clear();
     this.bloom.blooms = 0;
     this.bloom.trees = 0;
     this.world = new World(seedFromLocation());
     this.player.world = this.world;
     this.bloom.world = this.world;
+    // The old chunk buffers belong to the old world; free them before building the new ones.
+    this.chunks.dispose();
     this.chunks = new ChunkRenderer(this.renderer.gl, this.world);
     this.chunks.buildAll();
     this.state = 'play';
@@ -95,6 +96,7 @@ export class Game {
   endGame(win) {
     if (this.state !== 'play') return;
     this.state = 'over';
+    this.keys.clear();
     if (win) {
       this.score += SCORE.winBonus;
       this.audio.win();
@@ -133,6 +135,7 @@ export class Game {
       if (key === 'escape') this.hud.say('Click the world to look around again');
     };
     this.onKeyUp = (event) => this.keys.delete(event.key.toLowerCase());
+    this.onBlur = () => this.keys.clear();
     this.onMouseMove = (event) => {
       if (this.mouse.locked) {
         this.mouse.dx += event.movementX || 0;
@@ -155,6 +158,7 @@ export class Game {
     };
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     window.addEventListener('mousemove', this.onMouseMove);
     this.canvas.addEventListener('mousedown', this.onMouseDown);
     this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -164,7 +168,14 @@ export class Game {
   requestLock() {
     if (this.state !== 'play') return;
     if (document.pointerLockElement === this.canvas) return;
-    this.canvas.requestPointerLock?.();
+    // Chrome returns a promise that rejects when the request is refused (a quick repeat click,
+    // a sandboxed frame): the game stays playable without the lock, so ignore the refusal.
+    try {
+      const request = this.canvas.requestPointerLock?.();
+      if (request && typeof request.catch === 'function') request.catch(() => {});
+    } catch {
+      // Older browsers throw synchronously instead.
+    }
   }
 
   inputVector() {
@@ -261,7 +272,8 @@ export class Game {
     const dx = this.player.pos.x - b.x;
     const dz = this.player.pos.z - b.z;
     const dy = this.player.pos.y - (b.y - 4);
-    if (lit && !this.beaconTouched && dx * dx + dz * dz < 9 && dy > -3 && dy < 5) {
+    const reach = RULES.beaconRadius;
+    if (lit && !this.beaconTouched && dx * dx + dz * dz < reach * reach && dy > -3 && dy < 5) {
       this.beaconTouched = true;
       this.endGame(true);
     }
