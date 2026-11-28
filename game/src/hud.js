@@ -1,5 +1,5 @@
 // The HUD and the two full-screen panels (title and game over). Plain DOM over the canvas keeps
-// the text crisp in screenshots and costs the renderer nothing.
+// text crisp in screenshots and costs the renderer nothing.
 import { HOTBAR } from './config.js';
 
 const el = (id) => document.getElementById(id);
@@ -28,8 +28,9 @@ export class Hud {
     this.overTime = el('over-time');
     this.slots = [];
     this.toastTimer = 0;
-    // Last values written to the DOM: the frame loop runs at 60 fps, the numbers change rarely.
+    // Last values written to the DOM: the loop runs at 60 fps, the numbers rarely change.
     this.shown = {};
+    this.hpRatio = -1;
     // Toasts are the only running commentary, so let a screen reader hear them.
     this.toast?.setAttribute('aria-live', 'polite');
     this.buildHotbar();
@@ -40,6 +41,7 @@ export class Hud {
     this.slots = HOTBAR.map((entry, i) => {
       const slot = document.createElement('div');
       slot.className = 'slot';
+      slot.title = `${i + 1}: ${entry.name}`;
       const num = document.createElement('span');
       num.className = 'num';
       num.textContent = String(i + 1);
@@ -102,9 +104,12 @@ export class Hud {
 
   update(state) {
     this.set('hp', this.hpText, String(Math.round(state.health)));
-    const ratio = Math.max(0, Math.min(1, state.health / state.maxHealth));
-    this.hpFill.style.width = `${ratio * 100}%`;
-    this.hpFill.classList.toggle('hurt', ratio < 0.45);
+    const ratio = Math.max(0, Math.min(1, state.maxHealth > 0 ? state.health / state.maxHealth : 0));
+    if (ratio !== this.hpRatio) {
+      this.hpRatio = ratio;
+      this.hpFill.style.width = `${ratio * 100}%`;
+      this.hpFill.classList.toggle('hurt', ratio < 0.45);
+    }
     this.set('score', this.scoreText, String(state.score));
     this.set('blooms', this.bloomText, `${state.blooms} bloom${state.blooms === 1 ? '' : 's'}`);
     this.set('mined', this.blocksText, String(state.mined));
@@ -113,7 +118,7 @@ export class Hud {
     if (state.lit) {
       this.set('beacon', this.beaconLine, 'Beacon lit - go touch it');
     } else {
-      const left = state.crystalGoal - state.crystals;
+      const left = Math.max(0, state.crystalGoal - state.crystals);
       this.set('beacon', this.beaconLine, `Dig for ${left} more crystal${left === 1 ? '' : 's'}`);
     }
   }

@@ -1,5 +1,5 @@
-// Entry point: builds the game, wires the title and restart buttons, runs the frame loop, and
-// stages a screenshot scene when the page is opened with ?shot=start|play|build|end.
+// Entry point: construct the game, wire the title and restart buttons, run the frame loop, and
+// stage a screenshot scene when the page is opened with ?shot=start|play|build|end.
 import { Game } from './game.js';
 import { setupShot } from './shots.js';
 
@@ -28,7 +28,7 @@ try {
 }
 
 if (shotMode) {
-  // Screenshot scenes never take the pointer or play audio: they are the same frame the player sees.
+  // Screenshot scenes never take the pointer or play audio: they are the same frame a player sees.
   try {
     setupShot(game, shotMode);
   } catch (error) {
@@ -38,7 +38,7 @@ if (shotMode) {
 
 document.getElementById('start-btn')?.addEventListener('click', () => game.start());
 document.getElementById('restart-btn')?.addEventListener('click', () => game.restart());
-// Game already re-locks the pointer on a canvas click; asking twice only earns a rejected request.
+// The game already re-locks the pointer on a canvas click; asking twice only earns a rejection.
 
 let last = performance.now();
 let readyFrames = 0;
@@ -58,7 +58,7 @@ function frame(now) {
 
   if (shotMode) {
     readyFrames += 1;
-    // Give the atlas upload and the first draws a few frames to settle, then say the scene is ready.
+    // Give the atlas upload and the first draws a few frames to settle, then announce the scene.
     if (readyFrames === 4) {
       window.__shotReady = true;
       document.body.dataset.status = 'ready';
@@ -69,8 +69,8 @@ function frame(now) {
 
 requestAnimationFrame(frame);
 
-// A tab that was hidden for a while would otherwise hand the next frame a huge dt; the clamp
-// above covers that, and resetting here keeps the clock honest when the player comes back.
+// A tab hidden for a while would hand the next frame a huge dt; the clamp above handles it, and
+// resetting the clock on return keeps the elapsed time honest.
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) last = performance.now();
 });

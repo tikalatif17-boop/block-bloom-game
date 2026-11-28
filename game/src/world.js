@@ -1,11 +1,13 @@
-// The one world: a fixed 96 x 96 x 40 block grid carved into a main island, a ring of smaller
-// floating islands, buried crystals, natural trees and the Beacon. Generation is seeded, so the
-// same seed regrows the same world.
+// The garden itself: a 96 x 96 x 40 voxel grid holding one large home island, a ring of smaller
+// islands drifting around it, buried crystals, natural trees and the Beacon. Generation is seeded,
+// so the same seed always rebuilds the same garden.
 import { fbm2, makeRng, hashString } from './rng.js';
 import {
   AIR, GRASS, DIRT, STONE, WOOD, LEAF, CRYSTAL, BLOOMSOIL, BEDROCK,
 } from './blocks.js';
 import { WORLD, RULES } from './config.js';
+
+const cellKey = (x, y, z) => `${x},${y},${z}`;
 
 export class World {
   constructor(seed) {
@@ -19,7 +21,7 @@ export class World {
     this.chunksX = Math.ceil(this.sizeX / this.chunk);
     this.chunksZ = Math.ceil(this.sizeZ / this.chunk);
     this.dirty = new Set();
-    this.crystalSpots = new Map(); // "x,y,z" -> true, only world-made crystals count
+    this.crystalSpots = new Map(); // only crystals the world buried are worth points
     this.beacon = { x: 0, y: 0, z: 0 };
     this.beaconBase = 0;
     this.spawn = { x: 0, y: 0, z: 0 };
@@ -34,7 +36,7 @@ export class World {
     return x >= 0 && y >= 0 && z >= 0 && x < this.sizeX && y < this.sizeY && z < this.sizeZ;
   }
 
-  // Anything outside the grid reads as air: that is what lets the islands float over a void.
+  // Outside the grid reads as air: that is exactly what lets the islands float over nothing.
   get(x, y, z) {
     if (!this.inside(x, y, z)) return AIR;
     return this.data[this.index(x, y, z)];
@@ -47,11 +49,11 @@ export class World {
     this.data[i] = id;
     this.markDirty(x, z);
 
-    // Keep the column height honest as the player edits: placing above the old top raises it,
-    // and breaking the top block rescans the column so cave and overhang shading stays right.
+    // Keep the column height true as the player edits: placing above the old top raises it, and
+    // digging out the top rescans the column so cave and overhang shading still looks right.
     const column = z * this.sizeX + x;
     if (id === AIR) {
-      this.crystalSpots.delete(`${x},${y},${z}`);
+      this.crystalSpots.delete(cellKey(x, y, z));
       if (this.heights[column] === y) this.recomputeHeight(x, z);
     } else if (y > this.heights[column]) {
       this.heights[column] = y;
@@ -63,7 +65,7 @@ export class World {
     const cx = Math.floor(x / this.chunk);
     const cz = Math.floor(z / this.chunk);
     this.dirty.add(cx + cz * this.chunksX);
-    // A block on a chunk seam changes its neighbour's faces too.
+    // A block sitting on a chunk seam also changes its neighbour's visible faces.
     if (x % this.chunk === 0 && cx > 0) this.dirty.add(cx - 1 + cz * this.chunksX);
     if (x % this.chunk === this.chunk - 1 && cx < this.chunksX - 1) this.dirty.add(cx + 1 + cz * this.chunksX);
     if (z % this.chunk === 0 && cz > 0) this.dirty.add(cx + (cz - 1) * this.chunksX);
@@ -92,12 +94,12 @@ export class World {
     }
   }
 
-  // ---------- terrain ----------
+  // ---------- generation ----------
 
   fillColumn(x, z, top, base) {
     for (let y = base; y <= top; y += 1) {
-      let id = STONE;
       const depth = top - y;
+      let id = STONE;
       if (depth === 0) id = GRASS;
       else if (depth <= 3) id = DIRT;
       if (y === 0) id = BEDROCK;
@@ -105,7 +107,7 @@ export class World {
     }
   }
 
-  // A floating island is a lens: wide and deep in the middle, tapering to a thin rim.
+  // An island is a lens: broad and deep in the middle, tapering to a thin outer rim.
   island(x, z, cx, cz, radius, topY, shapeSeed) {
     const dx = (x - cx) / radius;
     const dz = (z - cz) / radius;
@@ -116,7 +118,7 @@ export class World {
     if (edge > 1) return;
     const dome = Math.cos(Math.min(1, edge) * Math.PI * 0.5);
     const bumpy = (fbm2(x * 0.09, z * 0.09, shapeSeed + 77, 3) - 0.5) * 4.2;
-    const top = Math.round(topY + dome * 2.6 + bumpy * (1 - edge * 0.6));
+    const top = Math.min(this.sizeY - 2, Math.round(topY + dome * 2.6 + bumpy * (1 - edge * 0.6)));
     const base = Math.round(edge * edge * 11 - 1);
     if (top < base) return;
     this.fillColumn(x, z, top, Math.max(1, base));
@@ -128,14 +130,12 @@ export class World {
     const cx = Math.floor(this.sizeX / 2);
     const cz = Math.floor(this.sizeZ / 2);
 
-    // Main island: the safe home, with the Beacon in its middle.
+    // The home island: safe footing, and the Beacon standing in its middle.
     for (let z = 0; z < this.sizeZ; z += 1) {
-      for (let x = 0; x < this.sizeX; x += 1) {
-        this.island(x, z, cx, cz, 27, 20, seed);
-      }
+      for (let x = 0; x < this.sizeX; x += 1) this.island(x, z, cx, cz, 27, 20, seed);
     }
 
-    // Outer islands in a loose ring: this is where the crystals are buried.
+    // Smaller islands in a loose outer ring: this is where the crystals are buried.
     const islands = [];
     const ring = 14;
     for (let i = 0; i < ring; i += 1) {
@@ -145,17 +145,19 @@ export class World {
       const iz = Math.round(cz + Math.sin(angle) * distance);
       const radius = 4.5 + rand() * 3.6;
       const topY = 13 + Math.floor(rand() * 10);
-      for (let z = Math.max(0, iz - 10); z < Math.min(this.sizeZ, iz + 10); z += 1) {
-        for (let x = Math.max(0, ix - 10); x < Math.min(this.sizeX, ix + 10); x += 1) {
-          this.island(x, z, ix, iz, radius, topY, seed + i * 977);
-        }
+      const fromX = Math.max(0, ix - 10);
+      const toX = Math.min(this.sizeX, ix + 10);
+      const fromZ = Math.max(0, iz - 10);
+      const toZ = Math.min(this.sizeZ, iz + 10);
+      for (let z = fromZ; z < toZ; z += 1) {
+        for (let x = fromX; x < toX; x += 1) this.island(x, z, ix, iz, radius, topY, seed + i * 977);
       }
       islands.push({ x: ix, z: iz, radius, topY });
     }
 
     this.recomputeHeights();
 
-    // Natural trees: never scored, they are the world's own greenery, and they show the goal.
+    // Natural trees: the world's own greenery, never scored, there to show what seeds can become.
     for (let i = 0; i < 26; i += 1) {
       const spot = this.findFlatSpot(rand, cx, cz, i < 14 ? 24 : 0);
       if (spot) this.plantTree(spot.x, spot.y, spot.z, 3 + Math.floor(rand() * 3));
@@ -209,7 +211,7 @@ export class World {
   plantBeacon(cx, cz) {
     const top = this.heightAt(cx, cz);
     const baseY = top + 1;
-    // A stone dais ringed with bloomsoil, then a crystal spire: the win marker.
+    // A stone dais ringed with bloomsoil, crowned by a crystal spire: the win marker.
     for (let dz = -2; dz <= 2; dz += 1) {
       for (let dx = -2; dx <= 2; dx += 1) {
         const x = cx + dx;
@@ -241,15 +243,16 @@ export class World {
       const z = Math.round(island.z + Math.sin(angle) * dist);
       const top = this.heightAt(x, z);
       if (top < 5) continue;
-      // Some sit a block under the grassline, the rest are deeper: dig to find them all.
+      // Some sit a block under the grassline, the rest deeper down: dig to find them all.
       const y = rand() < 0.45 ? top - 1 : 2 + Math.floor(rand() * Math.max(1, top - 4));
-      if (this.get(x, y, z) !== STONE && this.get(x, y, z) !== DIRT) continue;
+      const here = this.get(x, y, z);
+      if (here !== STONE && here !== DIRT) continue;
       this.data[this.index(x, y, z)] = CRYSTAL;
-      this.crystalSpots.set(`${x},${y},${z}`, true);
+      this.crystalSpots.set(cellKey(x, y, z), true);
       placed += 1;
     }
 
-    // Small worlds can run out of good island ground; the home island hides the rest so the
+    // A small world can run out of good island ground; the home island hides the rest so the
     // Beacon can always be lit.
     const cx = Math.floor(this.sizeX / 2);
     const cz = Math.floor(this.sizeZ / 2);
@@ -260,9 +263,10 @@ export class World {
       if (top < 8) continue;
       if (Math.abs(x - cx) <= 3 && Math.abs(z - cz) <= 3) continue;
       const y = 3 + Math.floor(rand() * (top - 5));
-      if (this.get(x, y, z) !== STONE && this.get(x, y, z) !== DIRT) continue;
+      const here = this.get(x, y, z);
+      if (here !== STONE && here !== DIRT) continue;
       this.data[this.index(x, y, z)] = CRYSTAL;
-      this.crystalSpots.set(`${x},${y},${z}`, true);
+      this.crystalSpots.set(cellKey(x, y, z), true);
       placed += 1;
     }
   }
@@ -282,11 +286,18 @@ export class World {
         }
       }
     }
-    const h = this.heightAt(cx + 6, cz + 6);
-    return { x: cx + 6.5, y: Math.max(2, h + 1.02), z: cz + 6.5 };
+    // A cramped world may have no clear grass near the middle: fall back to the highest column.
+    let best = { x: cx, z: cz, h: this.heightAt(cx, cz) };
+    for (let dz = -20; dz <= 20; dz += 1) {
+      for (let dx = -20; dx <= 20; dx += 1) {
+        const h = this.heightAt(cx + dx, cz + dz);
+        if (h > best.h) best = { x: cx + dx, z: cz + dz, h };
+      }
+    }
+    return { x: best.x + 0.5, y: Math.max(2, best.h + 1.02), z: best.z + 0.5 };
   }
 
-  // How exposed a column is above y: 1 in open sky, lower under an overhang or a tree.
+  // How exposed a column is above y: 1 in open sky, smaller under an overhang or a tree.
   skyOpen(x, y, z) {
     const top = this.heightAt(x, z);
     if (top < y) return 1;

@@ -1,10 +1,10 @@
-// The renderer: a small WebGL2 setup with three draw paths (sky, chunk meshes, the targeted-block
-// outline), the generated texture atlas and just enough matrix maths. No library, no network.
-// Camera, fog and pixel-ratio limits come from RENDER in config.js.
+// The renderer: WebGL2 with three small programs (sky, terrain, block outline), the code-painted
+// atlas, and just enough matrix maths. No library, no network request. Camera and fog settings are
+// read from RENDER and PALETTE in config.js.
 import { buildAtlasCanvas, ATLAS_COLS, ATLAS_ROWS } from './blocks.js';
 import { PALETTE, RENDER } from './config.js';
 
-// ---------- matrices (column-major, as WebGL wants them) ----------
+// ---------- 4x4 matrices, column-major like WebGL wants ----------
 export function perspective(fovY, aspect, near, far) {
   const f = 1 / Math.tan(fovY / 2);
   const m = new Float32Array(16);
@@ -19,18 +19,18 @@ export function perspective(fovY, aspect, near, far) {
 export function multiply(a, b) {
   const out = new Float32Array(16);
   for (let c = 0; c < 4; c += 1) {
+    const b0 = b[c * 4 + 0];
+    const b1 = b[c * 4 + 1];
+    const b2 = b[c * 4 + 2];
+    const b3 = b[c * 4 + 3];
     for (let r = 0; r < 4; r += 1) {
-      out[c * 4 + r] =
-        a[0 * 4 + r] * b[c * 4 + 0] +
-        a[1 * 4 + r] * b[c * 4 + 1] +
-        a[2 * 4 + r] * b[c * 4 + 2] +
-        a[3 * 4 + r] * b[c * 4 + 3];
+      out[c * 4 + r] = a[r] * b0 + a[4 + r] * b1 + a[8 + r] * b2 + a[12 + r] * b3;
     }
   }
   return out;
 }
 
-// First-person view matrix from an eye position and yaw/pitch (radians).
+// First-person view from eye position plus yaw and pitch (radians).
 export function viewMatrix(eye, yaw, pitch) {
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
@@ -39,7 +39,7 @@ export function viewMatrix(eye, yaw, pitch) {
   const fx = sy * cp;
   const fy = sp;
   const fz = -cy * cp;
-  // Camera basis: forward f, right r (f x up), up u (r x f).
+  // Camera basis: forward f, right r = f x up, up u = r x f.
   const rx = cy;
   const ry = 0;
   const rz = sy;
@@ -62,7 +62,7 @@ export function forwardVector(yaw, pitch) {
   return { x: Math.sin(yaw) * cp, y: Math.sin(pitch), z: -Math.cos(yaw) * cp };
 }
 
-// ---------- shaders ----------
+// ---------- shader sources ----------
 const TERRAIN_VS = `#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
@@ -159,38 +159,48 @@ void main() {
 
 function compile(gl, type, source) {
   const shader = gl.createShader(type);
+  if (!shader) throw new Error('could not create a shader');
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    throw new Error(`shader failed: ${gl.getShaderInfoLog(shader)}`);
+    const log = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw new Error(`shader failed: ${log}`);
   }
   return shader;
 }
 
-function program(gl, vs, fs) {
+function program(gl, vsSource, fsSource) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  const vs = compile(gl, gl.VERTEX_SHADER, vsSource);
+  const fs = compile(gl, gl.FRAGMENT_SHADER, fsSource);
+  gl.attachShader(p, vs);
+  gl.attachShader(p, fs);
   gl.linkProgram(p);
+  // The program keeps its own copy of the compiled code, so the shader objects can go now.
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    throw new Error(`program failed: ${gl.getProgramInfoLog(p)}`);
+    const log = gl.getProgramInfoLog(p);
+    gl.deleteProgram(p);
+    throw new Error(`program failed: ${log}`);
   }
   return p;
 }
 
-// The 12 edges of a unit cube, as 24 vertices, for the outline around the targeted block.
+// The 12 edges of a unit cube as 24 vertices: the outline around the targeted block.
 const CUBE_EDGES = (() => {
-  const c = [
+  const corners = [
     [0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1],
     [0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1],
   ];
-  const pairs = [
+  const edges = [
     [0, 1], [1, 2], [2, 3], [3, 0],
     [4, 5], [5, 6], [6, 7], [7, 4],
     [0, 4], [1, 5], [2, 6], [3, 7],
   ];
   const verts = [];
-  for (const [a, b] of pairs) verts.push(...c[a], ...c[b]);
+  for (const [a, b] of edges) verts.push(...corners[a], ...corners[b]);
   return new Float32Array(verts);
 })();
 
@@ -234,7 +244,7 @@ export class Renderer {
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
-    // Faces are only emitted where a block meets air, so nothing needs back-face culling.
+    // Faces only appear where a block meets air, so nothing needs back-face culling.
     gl.disable(gl.CULL_FACE);
   }
 
@@ -245,7 +255,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-    // Blocky pixels are the point: never smooth the atlas between texels.
+    // Blocky pixels are the point: never smooth between texels.
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -270,16 +280,18 @@ export class Renderer {
     const { gl } = this;
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Sky first, with depth writes off so it never hides the terrain behind it.
     gl.depthMask(false);
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(this.sky);
-    const u = this.skyUniforms;
-    gl.uniform3fv(u.top, PALETTE.skyTop);
-    gl.uniform3fv(u.bottom, PALETTE.skyBottom);
-    gl.uniform3fv(u.voidColor, PALETTE.void);
-    gl.uniform1f(u.horizon, 0.52);
-    gl.uniform2f(u.sunPos, 0.46, 0.34);
-    gl.uniform1f(u.time, this.time);
+    const sky = this.skyUniforms;
+    gl.uniform3fv(sky.top, PALETTE.skyTop);
+    gl.uniform3fv(sky.bottom, PALETTE.skyBottom);
+    gl.uniform3fv(sky.voidColor, PALETTE.void);
+    gl.uniform1f(sky.horizon, 0.52);
+    gl.uniform2f(sky.sunPos, 0.46, 0.34);
+    gl.uniform1f(sky.time, this.time);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST);
@@ -300,12 +312,12 @@ export class Renderer {
 
   drawChunk(mesh) {
     if (!mesh || mesh.count === 0) return;
-    const { gl } = this;
-    gl.bindVertexArray(mesh.vao);
-    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    this.gl.bindVertexArray(mesh.vao);
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, mesh.count);
   }
 
   drawHighlight(block, viewProj) {
+    if (!block) return;
     const { gl } = this;
     gl.useProgram(this.lines);
     gl.uniform4f(this.lineUniforms.color, 0.93, 1.0, 0.86, 0.75);
@@ -313,7 +325,7 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuffer);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-    // A hair of padding keeps the wireframe from z-fighting the block's own faces.
+    // A hair of padding stops the wireframe z-fighting the block's own faces.
     const pad = 0.004;
     const model = new Float32Array(16);
     model[0] = 1 + pad * 2;

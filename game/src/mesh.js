@@ -1,81 +1,56 @@
-// Turns the voxel grid into chunk meshes: one quad per face that meets air, with the atlas tile,
-// a baked light value and the four corners in view-ready order. Chunks are 16 x 16 columns of the
-// full world height, so editing a block only rebuilds the one or two chunks that touch it.
+// Chunk meshing: one quad for every block face that touches air, carrying its atlas tile, a baked
+// light level and four corners. A chunk is a 16 x 16 footprint of the full world height, so a block
+// edit only rebuilds the one or two chunks that actually see it.
 import { AIR, BLOCKS, isSolid } from './blocks.js';
 import { RENDER } from './config.js';
 
+// Per-direction light, so a block's top reads brighter than its sides.
 const FACE_LIGHT = { top: 1.0, bottom: 0.48, sideX: 0.78, sideZ: 0.87 };
 
-// Each face: the neighbour offset that must be air, the tile slot to use, and its four corners
-// (counter-clockwise seen from outside) paired with UVs whose v = 0 sits at the top of the tile.
+// Every face names the neighbouring cell that must be air, which tile slot it uses, and its four
+// corners (counter-clockwise from outside) with UVs whose v = 0 is the tile's top edge.
 const FACES = [
   {
     dir: [1, 0, 0],
     tileSlot: 1,
     light: FACE_LIGHT.sideX,
-    corners: [
-      [1, 0, 0, 0, 1],
-      [1, 0, 1, 1, 1],
-      [1, 1, 1, 1, 0],
-      [1, 1, 0, 0, 0],
-    ],
+    corners: [[1, 0, 0, 0, 1], [1, 0, 1, 1, 1], [1, 1, 1, 1, 0], [1, 1, 0, 0, 0]],
   },
   {
     dir: [-1, 0, 0],
     tileSlot: 1,
     light: FACE_LIGHT.sideX,
-    corners: [
-      [0, 0, 1, 0, 1],
-      [0, 0, 0, 1, 1],
-      [0, 1, 0, 1, 0],
-      [0, 1, 1, 0, 0],
-    ],
+    corners: [[0, 0, 1, 0, 1], [0, 0, 0, 1, 1], [0, 1, 0, 1, 0], [0, 1, 1, 0, 0]],
   },
   {
     dir: [0, 1, 0],
     tileSlot: 0,
     light: FACE_LIGHT.top,
-    corners: [
-      [0, 1, 1, 0, 1],
-      [1, 1, 1, 1, 1],
-      [1, 1, 0, 1, 0],
-      [0, 1, 0, 0, 0],
-    ],
+    corners: [[0, 1, 1, 0, 1], [1, 1, 1, 1, 1], [1, 1, 0, 1, 0], [0, 1, 0, 0, 0]],
   },
   {
     dir: [0, -1, 0],
     tileSlot: 2,
     light: FACE_LIGHT.bottom,
-    corners: [
-      [0, 0, 0, 0, 1],
-      [1, 0, 0, 1, 1],
-      [1, 0, 1, 1, 0],
-      [0, 0, 1, 0, 0],
-    ],
+    corners: [[0, 0, 0, 0, 1], [1, 0, 0, 1, 1], [1, 0, 1, 1, 0], [0, 0, 1, 0, 0]],
   },
   {
     dir: [0, 0, 1],
     tileSlot: 1,
     light: FACE_LIGHT.sideZ,
-    corners: [
-      [0, 0, 1, 0, 1],
-      [1, 0, 1, 1, 1],
-      [1, 1, 1, 1, 0],
-      [0, 1, 1, 0, 0],
-    ],
+    corners: [[0, 0, 1, 0, 1], [1, 0, 1, 1, 1], [1, 1, 1, 1, 0], [0, 1, 1, 0, 0]],
   },
   {
     dir: [0, 0, -1],
     tileSlot: 1,
     light: FACE_LIGHT.sideZ,
-    corners: [
-      [1, 0, 0, 0, 1],
-      [0, 0, 0, 1, 1],
-      [0, 1, 0, 1, 0],
-      [1, 1, 0, 0, 0],
-    ],
+    corners: [[1, 0, 0, 0, 1], [0, 0, 0, 1, 1], [0, 1, 0, 1, 0], [1, 1, 0, 0, 0]],
   },
 ];
+
+// Vertices hold 7 floats: position (3), UV (2), atlas tile (1), light (1).
+const FLOATS_PER_VERTEX = 7;
+const TRIANGLE_ORDER = [0, 1, 2, 0, 2, 3];
 
 export class ChunkRenderer {
   constructor(gl, world) {
@@ -84,7 +59,7 @@ export class ChunkRenderer {
     this.meshes = new Map();
   }
 
-  // A restart swaps in a new world, so hand the old chunk buffers back to the driver.
+  // A restart swaps in a new world: give the old chunk buffers back to the driver first.
   dispose() {
     const { gl } = this;
     for (const mesh of this.meshes.values()) {
@@ -94,14 +69,14 @@ export class ChunkRenderer {
     this.meshes.clear();
   }
 
-  // The VAO/attribute layout never changes, so it is set up once per chunk.
+  // The attribute layout never changes, so it is set up once per chunk and reused on rebuilds.
   createMesh() {
     const { gl } = this;
     const vao = gl.createVertexArray();
     const buffer = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    const stride = 7 * 4;
+    const stride = FLOATS_PER_VERTEX * 4;
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(1);
@@ -118,13 +93,15 @@ export class ChunkRenderer {
     const size = world.chunk;
     const baseX = (chunkIndex % world.chunksX) * size;
     const baseZ = Math.floor(chunkIndex / world.chunksX) * size;
+    const maxX = Math.min(baseX + size, world.sizeX);
+    const maxZ = Math.min(baseZ + size, world.sizeZ);
     const verts = [];
-    const push = (x, y, z, u, v, tile, light) => {
-      verts.push(x, y, z, u, v, tile, light);
+    const push = (v, x, y, z, tile, light) => {
+      verts.push(x + v[0], y + v[1], z + v[2], v[3], v[4], tile, light);
     };
 
-    for (let z = baseZ; z < Math.min(baseZ + size, world.sizeZ); z += 1) {
-      for (let x = baseX; x < Math.min(baseX + size, world.sizeX); x += 1) {
+    for (let z = baseZ; z < maxZ; z += 1) {
+      for (let x = baseX; x < maxX; x += 1) {
         for (let y = 0; y < world.sizeY; y += 1) {
           const id = world.get(x, y, z);
           if (id === AIR) continue;
@@ -137,14 +114,9 @@ export class ChunkRenderer {
             if (isSolid(world.get(nx, ny, nz))) continue;
             const tile = def.tiles[face.tileSlot];
             let light = face.light * world.skyOpen(nx, ny, nz);
+            // Crystals carry their own glow so they can be spotted from across an island.
             if (def.glow) light = Math.min(1.55, light * 1.55 + 0.18);
-            const [a, b, c, d] = face.corners;
-            push(x + a[0], y + a[1], z + a[2], a[3], a[4], tile, light);
-            push(x + b[0], y + b[1], z + b[2], b[3], b[4], tile, light);
-            push(x + c[0], y + c[1], z + c[2], c[3], c[4], tile, light);
-            push(x + a[0], y + a[1], z + a[2], a[3], a[4], tile, light);
-            push(x + c[0], y + c[1], z + c[2], c[3], c[4], tile, light);
-            push(x + d[0], y + d[1], z + d[2], d[3], d[4], tile, light);
+            for (const corner of TRIANGLE_ORDER) push(face.corners[corner], x, y, z, tile, light);
           }
         }
       }
@@ -164,16 +136,17 @@ export class ChunkRenderer {
     gl.bindVertexArray(mesh.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    mesh.count = data.length / 7;
+    mesh.count = data.length / FLOATS_PER_VERTEX;
     return mesh;
   }
 
   buildAll() {
-    for (let i = 0; i < this.world.chunksX * this.world.chunksZ; i += 1) this.build(i);
+    const total = this.world.chunksX * this.world.chunksZ;
+    for (let i = 0; i < total; i += 1) this.build(i);
     this.world.dirty.clear();
   }
 
-  // Only rebuild what the world says changed since the last frame.
+  // Rebuild only the chunks the world marked since the last frame.
   flushDirty() {
     if (this.world.dirty.size === 0) return;
     for (const index of this.world.dirty) this.build(index);
@@ -182,13 +155,14 @@ export class ChunkRenderer {
 
   eachVisible(eye) {
     const meshes = [];
-    const reach = RENDER.viewReach;
+    const reachSq = RENDER.viewReach * RENDER.viewReach;
+    const half = this.world.chunk / 2;
     for (const [index, mesh] of this.meshes) {
-      const baseX = (index % this.world.chunksX) * this.world.chunk + this.world.chunk / 2;
-      const baseZ = Math.floor(index / this.world.chunksX) * this.world.chunk + this.world.chunk / 2;
+      const baseX = (index % this.world.chunksX) * this.world.chunk + half;
+      const baseZ = Math.floor(index / this.world.chunksX) * this.world.chunk + half;
       const dx = baseX - eye.x;
       const dz = baseZ - eye.z;
-      if (dx * dx + dz * dz <= reach * reach) meshes.push(mesh);
+      if (dx * dx + dz * dz <= reachSq) meshes.push(mesh);
     }
     return meshes;
   }

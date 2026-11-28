@@ -1,5 +1,6 @@
-// The player: a box that walks, jumps and falls through a world of blocks, with swept axis-by-axis
-// collision, fall damage on landing and the camera eye the renderer looks through.
+// The gardener: an axis-aligned box that walks, jumps and falls through the voxel grid. Movement is
+// swept one axis at a time and any overlap pushes the box back out; landings after a long drop cost
+// health, and the eye position is what the camera looks through.
 import { PLAYER, WORLD, RULES, LOOK } from './config.js';
 import { isSolid } from './blocks.js';
 
@@ -33,6 +34,7 @@ export class Player {
     return { x: this.pos.x, y: this.pos.y + PLAYER.eyeHeight, z: this.pos.z };
   }
 
+  // Every solid cell the player's box currently overlaps. The box is small, so this stays cheap.
   blocksOverlapping() {
     const r = PLAYER.radius;
     const minX = Math.floor(this.pos.x - r);
@@ -52,41 +54,42 @@ export class Player {
     return cells;
   }
 
-  // Move along one axis, then push out of any block the box now overlaps.
+  // Move on one axis, then resolve each block the box has entered.
   moveAxis(axis, amount) {
     if (amount === 0) return;
     this.pos[axis] += amount;
-    const r = PLAYER.radius;
     const cells = this.blocksOverlapping();
     if (cells.length === 0) return;
+    const r = PLAYER.radius;
     for (const cell of cells) {
       if (axis === 'y') {
         if (amount > 0) {
           this.pos.y = Math.min(this.pos.y, cell.y - PLAYER.height - 0.001);
-          this.vel.y = 0;
         } else {
           this.pos.y = Math.max(this.pos.y, cell.y + 1);
-          this.vel.y = 0;
           this.onGround = true;
         }
+        this.vel.y = 0;
       } else if (axis === 'x') {
-        if (amount > 0) this.pos.x = Math.min(this.pos.x, cell.x - r - 0.001);
-        else this.pos.x = Math.max(this.pos.x, cell.x + 1 + r + 0.001);
+        this.pos.x = amount > 0
+          ? Math.min(this.pos.x, cell.x - r - 0.001)
+          : Math.max(this.pos.x, cell.x + 1 + r + 0.001);
         this.vel.x = 0;
       } else {
-        if (amount > 0) this.pos.z = Math.min(this.pos.z, cell.z - r - 0.001);
-        else this.pos.z = Math.max(this.pos.z, cell.z + 1 + r + 0.001);
+        this.pos.z = amount > 0
+          ? Math.min(this.pos.z, cell.z - r - 0.001)
+          : Math.max(this.pos.z, cell.z + 1 + r + 0.001);
         this.vel.z = 0;
       }
     }
   }
 
-  // input: { forward, strafe, jump, sprint } in the range -1..1 for the axes.
+  // input: { forward, strafe, jump, sprint }, with the axes in -1..1.
   update(dt, input = {}) {
     const speed = input.sprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
-    // Forward is where the camera looks, flattened onto the ground plane.
+    // Forward is the camera's look direction flattened onto the ground plane.
     let wishX = sin * input.forward + cos * input.strafe;
     let wishZ = -cos * input.forward + sin * input.strafe;
     const len = Math.hypot(wishX, wishZ);
@@ -94,9 +97,9 @@ export class Player {
       wishX /= len;
       wishZ /= len;
     }
-    const accel = this.onGround ? 42 : 14;
-    this.vel.x += (wishX * speed - this.vel.x) * Math.min(1, accel * dt);
-    this.vel.z += (wishZ * speed - this.vel.z) * Math.min(1, accel * dt);
+    const grip = Math.min(1, (this.onGround ? 42 : 14) * dt);
+    this.vel.x += (wishX * speed - this.vel.x) * grip;
+    this.vel.z += (wishZ * speed - this.vel.z) * grip;
     this.vel.y -= PLAYER.gravity * dt;
     if (input.jump && this.onGround) {
       this.vel.y = PLAYER.jumpSpeed;
@@ -138,7 +141,6 @@ export class Player {
 
   look(dx, dy, sensitivity = LOOK.sensitivity) {
     this.yaw -= dx * sensitivity;
-    this.pitch -= dy * sensitivity;
-    this.pitch = Math.max(-LOOK.pitchLimit, Math.min(LOOK.pitchLimit, this.pitch));
+    this.pitch = Math.max(-LOOK.pitchLimit, Math.min(LOOK.pitchLimit, this.pitch - dy * sensitivity));
   }
 }

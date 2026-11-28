@@ -1,5 +1,5 @@
-// The game itself: state machine (title, play, over), input, block interactions, crystals, the
-// Beacon win condition, scoring and the render loop's per-frame work.
+// The game itself: the title/play/over state machine, input, block interactions, crystals, the
+// Beacon win condition, scoring, and the per-frame work of the loop.
 import { Renderer, perspective, multiply, viewMatrix, forwardVector } from './gl.js';
 import { ChunkRenderer } from './mesh.js';
 import { World, seedFromLocation } from './world.js';
@@ -43,7 +43,7 @@ export class Game {
     this.hud.update(this.snapshot());
   }
 
-  // ---------- setup / state ----------
+  // ---------- state ----------
   snapshot() {
     return {
       health: this.player.health,
@@ -74,14 +74,16 @@ export class Game {
     this.elapsed = 0;
     this.beaconTouched = false;
     this.target = null;
-    this.player.reset();
+    this.mouse.dx = 0;
+    this.mouse.dy = 0;
     this.bloom.clear();
     this.bloom.blooms = 0;
     this.bloom.trees = 0;
     this.world = new World(seedFromLocation());
     this.player.world = this.world;
+    this.player.reset();
     this.bloom.world = this.world;
-    // The old chunk buffers belong to the old world; free them before building the new ones.
+    // The old chunk buffers belong to the old world: free them before building the new ones.
     this.chunks.dispose();
     this.chunks = new ChunkRenderer(this.renderer.gl, this.world);
     this.chunks.buildAll();
@@ -137,10 +139,9 @@ export class Game {
     this.onKeyUp = (event) => this.keys.delete(event.key.toLowerCase());
     this.onBlur = () => this.keys.clear();
     this.onMouseMove = (event) => {
-      if (this.mouse.locked) {
-        this.mouse.dx += event.movementX || 0;
-        this.mouse.dy += event.movementY || 0;
-      }
+      if (!this.mouse.locked) return;
+      this.mouse.dx += event.movementX || 0;
+      this.mouse.dy += event.movementY || 0;
     };
     this.onMouseDown = (event) => {
       if (this.state !== 'play') return;
@@ -168,8 +169,8 @@ export class Game {
   requestLock() {
     if (this.state !== 'play') return;
     if (document.pointerLockElement === this.canvas) return;
-    // Chrome returns a promise that rejects when the request is refused (a quick repeat click,
-    // a sandboxed frame): the game stays playable without the lock, so ignore the refusal.
+    // Chrome returns a promise that rejects when the request is refused (a quick repeat click, a
+    // sandboxed frame). The game stays playable without the lock, so a refusal is nothing to report.
     try {
       const request = this.canvas.requestPointerLock?.();
       if (request && typeof request.catch === 'function') request.catch(() => {});
@@ -179,11 +180,9 @@ export class Game {
   }
 
   inputVector() {
-    const forward = (this.keys.has('w') ? 1 : 0) - (this.keys.has('s') ? 1 : 0);
-    const strafe = (this.keys.has('d') ? 1 : 0) - (this.keys.has('a') ? 1 : 0);
     return {
-      forward,
-      strafe,
+      forward: (this.keys.has('w') ? 1 : 0) - (this.keys.has('s') ? 1 : 0),
+      strafe: (this.keys.has('d') ? 1 : 0) - (this.keys.has('a') ? 1 : 0),
       jump: this.keys.has(' '),
       sprint: this.keys.has('shift'),
     };
@@ -191,9 +190,12 @@ export class Game {
 
   // ---------- interactions ----------
   lookTarget() {
-    const eye = this.player.eye();
-    const dir = forwardVector(this.player.yaw, this.player.pitch);
-    return raycastVoxel(this.world, eye, dir, PLAYER.reach);
+    return raycastVoxel(
+      this.world,
+      this.player.eye(),
+      forwardVector(this.player.yaw, this.player.pitch),
+      PLAYER.reach,
+    );
   }
 
   playerBoxOverlaps(x, y, z) {
@@ -217,16 +219,16 @@ export class Game {
       return;
     }
     const spot = `${hit.x},${hit.y},${hit.z}`;
-    // Read this before the world forgets the block: a world-made crystal is the one that scores.
-    const isWorldCrystal = def.crystal && this.world.crystalSpots.has(spot);
+    // Read this before the world forgets the block: only a world-made crystal scores.
+    const isWorldCrystal = Boolean(def.crystal) && this.world.crystalSpots.has(spot);
     const bloomed = this.bloom.onBlockBroken(hit.x, hit.y, hit.z);
-    this.world.set(hit.x, hit.y, hit.z, AIR);
+    if (!this.world.set(hit.x, hit.y, hit.z, AIR)) return;
     this.mined += 1;
 
     if (bloomed) {
       this.score += bloomed.points;
       this.audio.harvest(bloomed.points);
-      this.hud.say(bloomed.kind === 'flower' ? `Flower harvested +${bloomed.points}` : `Bloom block +${bloomed.points}`);
+      this.hud.say(`${bloomed.label} harvested +${bloomed.points}`);
     } else if (isWorldCrystal) {
       this.world.crystalSpots.delete(spot);
       this.crystals += 1;
@@ -238,7 +240,7 @@ export class Game {
       this.audio.breakBlock(id);
     }
 
-    // Cleaning up the world can open a plant's footing: nothing to do but rebuild the chunk.
+    // The edit may have opened the ground under a plant; the chunk rebuild covers that too.
     this.chunks.flushDirty();
   }
 
@@ -248,19 +250,18 @@ export class Game {
     const x = hit.x + hit.nx;
     const y = hit.y + hit.ny;
     const z = hit.z + hit.nz;
-    if (this.world.get(x, y, z) !== AIR) return;
     if (!this.world.inside(x, y, z)) return;
+    if (this.world.get(x, y, z) !== AIR) return;
     if (this.playerBoxOverlaps(x, y, z)) return;
 
-    const entry = HOTBAR[this.selected];
-    const id = entry.block;
+    const id = HOTBAR[this.selected].block;
     const below = this.world.get(x, y - 1, z);
     const soil = below === GRASS || below === DIRT || below === BLOOMSOIL;
     if (id === SEED && (!soil || hit.ny !== 1)) {
       this.hud.say('Seeds only grow on grass, dirt or bloomsoil');
       return;
     }
-    this.world.set(x, y, z, id);
+    if (!this.world.set(x, y, z, id)) return;
     if (id === SEED) this.bloom.plant(x, y, z);
     this.audio.placeBlock();
     this.chunks.flushDirty();
@@ -304,7 +305,7 @@ export class Game {
       return;
     }
     this.bloom.update(dt);
-    // Growth writes blocks on its own clock, so rebuild the chunks it touched this frame.
+    // Growth writes blocks on its own clock, so rebuild whatever it touched this frame.
     this.chunks.flushDirty();
     this.checkGoals();
     this.target = this.lookTarget();

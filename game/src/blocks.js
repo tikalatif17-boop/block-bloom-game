@@ -1,6 +1,6 @@
-// The eight block types the player builds with, the growth-only extras, and the procedural
-// texture atlas they draw from. Every tile is painted in code (16x16 pixel art scaled up), so the
-// game ships no image files and makes no network request.
+// The block catalogue and the texture atlas painted from code. Eight placeable blocks plus two
+// growth-only ones and the unbreakable Deep Rock; each atlas tile is 16x16 pixel art scaled 4x, so
+// the game ships no images and fetches nothing over the network.
 import { makeRng } from './rng.js';
 
 export const AIR = 0;
@@ -15,6 +15,8 @@ export const CRYSTAL = 8;
 export const BLOOMSOIL = 9;
 export const BEDROCK = 10;
 
+// Slots inside the atlas. The shader derives the cell from these, so they must stay below
+// ATLAS_COLS * ATLAS_ROWS.
 const TILE = {
   grassTop: 1,
   grassSide: 2,
@@ -30,8 +32,8 @@ const TILE = {
   bedrock: 12,
 };
 
-// tiles: [top, side, bottom]. Solid blocks collide; every block here is opaque, so a face is only
-// meshed when the neighbour is air, which keeps a 96x96x40 world cheap to draw.
+// Order matters: the array is indexed by block id. tiles = [top, side, bottom]; a face is only
+// meshed when its neighbour is air, so the empty world stays cheap to draw.
 export const BLOCKS = [
   null,
   { id: GRASS, name: 'Grass', tiles: [TILE.grassTop, TILE.grassSide, TILE.dirt], solid: true, breakable: true },
@@ -48,13 +50,13 @@ export const BLOCKS = [
 
 export const blockDef = (id) => BLOCKS[id] ?? null;
 
-// An unknown or out-of-range id reads as air rather than throwing at a chunk seam.
+// Unknown ids read as air instead of throwing, which matters at a chunk seam or a stale save.
 export const isSolid = (id) => {
   const def = BLOCKS[id];
   return Boolean(def && def.solid);
 };
 
-// ---------- atlas painting ----------
+// ---------- atlas layout ----------
 const TEXELS = 16;
 const SCALE = 4;
 const TILE_PX = TEXELS * SCALE;
@@ -62,6 +64,7 @@ export const ATLAS_COLS = 8;
 export const ATLAS_ROWS = 4;
 export const ATLAS_PX = { width: ATLAS_COLS * TILE_PX, height: ATLAS_ROWS * TILE_PX };
 
+// A tiny drawing surface for one tile: everything takes texel coordinates and scales them up.
 function painter(ctx, originX, originY, rand) {
   const px = (cx, cy, w, h, color) => {
     ctx.fillStyle = color;
@@ -70,17 +73,13 @@ function painter(ctx, originX, originY, rand) {
   return {
     px,
     fill: (color) => px(0, 0, TEXELS, TEXELS, color),
-    // Scatter single texels, the cheap way pixel art gets texture.
+    // Scatter single texels: the cheapest way pixel art gets texture.
     speckle: (color, chance, count = TEXELS * TEXELS) => {
       for (let i = 0; i < count; i += 1) {
-        if (rand() < chance) {
-          const x = Math.floor(rand() * TEXELS);
-          const y = Math.floor(rand() * TEXELS);
-          px(x, y, 1, 1, color);
-        }
+        if (rand() < chance) px(Math.floor(rand() * TEXELS), Math.floor(rand() * TEXELS), 1, 1, color);
       }
     },
-    // A darker bottom and lighter top edge reads as a lit block face.
+    // A lighter top row and darker bottom row read as a lit face.
     rim: (light, dark) => {
       px(0, 0, TEXELS, 1, light);
       px(0, TEXELS - 1, TEXELS, 1, dark);
@@ -88,18 +87,17 @@ function painter(ctx, originX, originY, rand) {
   };
 }
 
-function paintTile(ctx, index, rand, paint) {
-  const col = index % ATLAS_COLS;
-  const row = Math.floor(index / ATLAS_COLS);
-  ctx.save();
-  paint(painter(ctx, col * TILE_PX, row * TILE_PX, rand));
-  ctx.restore();
-}
-
 function paintAtlas(ctx) {
-  // One seeded stream paints the whole atlas, so a reload shows the same textures.
+  // A single seeded stream paints the whole sheet, so a reload looks identical.
   const rand = makeRng(0xb10c0b100);
-  const tile = (index, paint) => paintTile(ctx, index, rand, paint);
+  const tile = (index, paint) => {
+    const col = index % ATLAS_COLS;
+    const row = Math.floor(index / ATLAS_COLS);
+    ctx.save();
+    paint(painter(ctx, col * TILE_PX, row * TILE_PX, rand));
+    ctx.restore();
+  };
+
   const dirtBase = (p) => {
     p.fill('#8a6244');
     p.speckle('#7a5439', 0.22);
@@ -118,7 +116,7 @@ function paintAtlas(ctx) {
 
   tile(TILE.grassSide, (p) => {
     dirtBase(p);
-    // Grass spilling over the top edge, with a ragged drip line.
+    // Grass spills over the top edge in a ragged drip line.
     for (let x = 0; x < TEXELS; x += 1) {
       const depth = 3 + Math.floor(rand() * 3);
       p.px(x, 0, 1, depth, '#6cc35a');
@@ -134,7 +132,7 @@ function paintAtlas(ctx) {
     p.speckle('#7b7b85', 0.24);
     p.speckle('#9a9aa4', 0.18);
     p.speckle('#6e6e79', 0.08);
-    // A few hairline cracks so stone reads differently from a flat grey wall.
+    // Hairline cracks keep a stone wall from reading as flat grey.
     for (let i = 0; i < 3; i += 1) {
       let x = Math.floor(rand() * TEXELS);
       let y = 2 + Math.floor(rand() * (TEXELS - 6));
@@ -152,7 +150,7 @@ function paintAtlas(ctx) {
     for (let x = 1; x < TEXELS; x += 3) p.px(x, 0, 1, TEXELS, '#8a5f37');
     p.speckle('#b78a5a', 0.14);
     p.speckle('#7c5330', 0.1);
-    // Bark knots.
+    // Two bark knots, each with a sunlit upper texel.
     for (let i = 0; i < 2; i += 1) {
       const x = 2 + Math.floor(rand() * (TEXELS - 4));
       const y = 2 + Math.floor(rand() * (TEXELS - 4));
@@ -165,13 +163,14 @@ function paintAtlas(ctx) {
   tile(TILE.woodTop, (p) => {
     p.fill('#b98a58');
     const rings = ['#a97a4b', '#8f6338', '#b98a58'];
-    for (let r = 0; r < 3; r += 1) {
+    rings.forEach((color, r) => {
       const inset = 1 + r * 2;
-      p.px(inset, inset, TEXELS - inset * 2, 1, rings[r]);
-      p.px(inset, TEXELS - inset - 1, TEXELS - inset * 2, 1, rings[r]);
-      p.px(inset, inset, 1, TEXELS - inset * 2, rings[r]);
-      p.px(TEXELS - inset - 1, inset, 1, TEXELS - inset * 2, rings[r]);
-    }
+      const span = TEXELS - inset * 2;
+      p.px(inset, inset, span, 1, color);
+      p.px(inset, TEXELS - inset - 1, span, 1, color);
+      p.px(inset, inset, 1, span, color);
+      p.px(TEXELS - inset - 1, inset, 1, span, color);
+    });
     p.px(7, 7, 2, 2, '#7c5330');
     p.speckle('#c79a67', 0.08);
   });
@@ -187,7 +186,7 @@ function paintAtlas(ctx) {
 
   tile(TILE.seed, (p) => {
     dirtBase(p);
-    // Golden seeds pushed into the soil, a hint of green at the tips.
+    // Golden seeds pressed into the soil, a few already showing green tips.
     for (let i = 0; i < 7; i += 1) {
       const x = 1 + Math.floor(rand() * (TEXELS - 3));
       const y = 2 + Math.floor(rand() * (TEXELS - 4));
@@ -199,7 +198,7 @@ function paintAtlas(ctx) {
 
   tile(TILE.bloomsoil, (p) => {
     dirtBase(p);
-    // Sprouts breaking the surface: the "just planted" look.
+    // Sprouts breaking the surface: the just-planted look.
     for (let i = 0; i < 6; i += 1) {
       const x = 1 + Math.floor(rand() * (TEXELS - 2));
       const y = 2 + Math.floor(rand() * (TEXELS - 5));
@@ -211,13 +210,11 @@ function paintAtlas(ctx) {
 
   tile(TILE.flower, (p) => {
     p.fill('#356f3d');
-    // A curtain of leaves at the bottom, petals above: the bloom the whole game is named for.
+    // Leaves at the base, a many-petalled head above: the bloom the game is named for.
     p.px(0, 11, TEXELS, 5, '#2c5c34');
-    for (let i = 0; i < 5; i += 1) {
-      p.px(Math.floor(rand() * TEXELS), 10, 2, 2, '#4da35c');
-    }
+    for (let i = 0; i < 5; i += 1) p.px(Math.floor(rand() * TEXELS), 10, 2, 2, '#4da35c');
     const petals = ['#e777b0', '#f28ac2', '#d95f9c', '#f7a8d2'];
-    const cx = 5;
+    const cx = 6;
     const cy = 4;
     const shape = [
       [0, -3], [1, -3], [2, -3],
@@ -228,16 +225,16 @@ function paintAtlas(ctx) {
       [0, 2], [1, 2], [2, 2],
     ];
     for (const [dx, dy] of shape) {
-      p.px(cx + dx + 1, cy + dy, 1, 1, petals[Math.floor(rand() * petals.length)]);
+      p.px(cx + dx, cy + dy, 1, 1, petals[Math.floor(rand() * petals.length)]);
     }
-    p.px(cx + 2, cy + 1, 2, 2, '#ffd76a');
-    p.px(cx + 2, cy + 1, 1, 1, '#fff0b8');
+    p.px(cx + 1, cy + 1, 2, 2, '#ffd76a');
+    p.px(cx + 1, cy + 1, 1, 1, '#fff0b8');
     p.px(7, 7, 1, 5, '#4da35c');
   });
 
   tile(TILE.crystal, (p) => {
     p.fill('#3aa8c4');
-    // Cut facets, bright enough to spot across an island.
+    // Bright cut facets, visible across a whole island.
     const facets = [
       [0, 0, 6, 6, '#6ff0ff'],
       [6, 0, 5, 5, '#8ef7ff'],
@@ -248,7 +245,7 @@ function paintAtlas(ctx) {
       [11, 7, 5, 5, '#75f2ff'],
       [6, 12, 5, 4, '#a5f9ff'],
     ];
-    for (const [x, y, w, h, c] of facets) p.px(x, y, w, h, c);
+    for (const [x, y, w, h, color] of facets) p.px(x, y, w, h, color);
     p.speckle('#ffffff', 0.09);
     p.rim('#e6ffff', '#2c8aa6');
   });
@@ -262,12 +259,13 @@ function paintAtlas(ctx) {
   });
 }
 
-// Build the atlas once on an offscreen canvas; WebGL uploads it as a single texture.
+// Paint once onto an offscreen canvas; WebGL uploads the result as one texture.
 export function buildAtlasCanvas() {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_PX.width;
   canvas.height = ATLAS_PX.height;
   const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2D canvas is not available to paint the atlas');
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);

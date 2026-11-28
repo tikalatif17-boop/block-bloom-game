@@ -1,6 +1,9 @@
-// Every sound is synthesised with WebAudio at play time: filtered noise for breaking and placing,
-// a rising arpeggio when a plant blooms, chimes for harvests, a low swell for the beacon. No audio
-// files ship with the game and nothing is fetched.
+// All sound is synthesised with WebAudio while you play: filtered noise for digging and placing,
+// arpeggios when something blooms, chimes for harvests, a low swell at the Beacon. No audio files
+// ship with the game and nothing is fetched.
+const MASTER_GAIN = 0.34;
+const SILENCE = 0.0001;
+
 export class SoundBoard {
   constructor() {
     this.ctx = null;
@@ -9,7 +12,7 @@ export class SoundBoard {
     this.noise = null;
   }
 
-  // Browsers only allow audio after a gesture, so the game calls this from Start and click handlers.
+  // Browsers only start audio after a gesture: Start and every click call this.
   unlock() {
     if (!this.enabled) return;
     if (!this.ctx) {
@@ -21,11 +24,11 @@ export class SoundBoard {
       try {
         this.ctx = new Ctx();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.34;
+        this.master.gain.value = MASTER_GAIN;
         this.master.connect(this.ctx.destination);
         this.noise = this.makeNoiseBuffer();
       } catch {
-        // A locked-down browser can refuse an audio context: play on silently.
+        // A locked-down browser can refuse an audio context: carry on in silence.
         this.enabled = false;
         this.ctx = null;
         this.master = null;
@@ -43,8 +46,8 @@ export class SoundBoard {
     return buffer;
   }
 
-  // A context can be closed by the browser (a page restored from the back/forward cache); every
-  // sound path checks this so a stale board goes quiet instead of throwing.
+  // A browser can close the context (a page restored from the back/forward cache); every sound
+  // checks this so a stale board falls silent instead of throwing.
   get ready() {
     return Boolean(this.ctx && this.master && this.ctx.state !== 'closed');
   }
@@ -57,15 +60,15 @@ export class SoundBoard {
     if (!this.ready || !(duration > 0)) return;
     // Exponential ramps cannot touch zero, so the floor keeps quiet sounds legal.
     const peak = Math.max(0.0002, gain);
-    const t0 = this.now + delay;
+    const t0 = this.now + Math.max(0, delay);
     const osc = this.ctx.createOscillator();
     const env = this.ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t0);
     if (to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t0 + duration);
-    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.setValueAtTime(SILENCE, t0);
     env.gain.exponentialRampToValueAtTime(peak, t0 + 0.012);
-    env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    env.gain.exponentialRampToValueAtTime(SILENCE, t0 + duration);
     osc.connect(env).connect(this.master);
     osc.start(t0);
     osc.stop(t0 + duration + 0.02);
@@ -73,7 +76,7 @@ export class SoundBoard {
 
   burst({ duration = 0.16, gain = 0.28, filter = 1400, sweep = 0, delay = 0 }) {
     if (!this.ready || !this.noise || !(duration > 0)) return;
-    const t0 = this.now + delay;
+    const t0 = this.now + Math.max(0, delay);
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const band = this.ctx.createBiquadFilter();
@@ -83,7 +86,7 @@ export class SoundBoard {
     band.Q.value = 1.2;
     const env = this.ctx.createGain();
     env.gain.setValueAtTime(Math.max(0.0002, gain), t0);
-    env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    env.gain.exponentialRampToValueAtTime(SILENCE, t0 + duration);
     src.connect(band).connect(env).connect(this.master);
     src.start(t0);
     src.stop(t0 + duration + 0.02);
