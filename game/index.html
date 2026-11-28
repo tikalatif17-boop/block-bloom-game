@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block Bloom</title>
+<style>
+  :root {
+    --ink: #f3f0ff;
+    --muted: #a9a2c8;
+    --panel: rgba(16, 13, 30, 0.82);
+    --edge: rgba(255, 255, 255, 0.14);
+    --bloom: #b6ff6e;
+    --crystal: #6ff0ff;
+    --warn: #ff6b8a;
+  }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #0a0812;
+    color: var(--ink);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+  }
+  #view {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+  }
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+
+  /* ---------- HUD ---------- */
+  #hud { display: none; }
+  #hud.on { display: block; }
+  .hud-top {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font-size: 15px;
+    letter-spacing: 0.02em;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    padding: 8px 12px;
+    line-height: 1.35;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+  }
+  .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; }
+  .big { font-size: 20px; font-weight: 700; }
+  #hp-bar { width: 130px; height: 9px; border-radius: 6px; background: rgba(255, 255, 255, 0.13); margin-top: 5px; overflow: hidden; }
+  #hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #7dffb0, #b6ff6e); transition: width 0.18s ease; }
+  #hp-fill.hurt { background: linear-gradient(90deg, #ffb36b, var(--warn)); }
+  #goal { margin-left: auto; text-align: right; }
+  #beacon-line { color: var(--bloom); font-size: 13px; margin-top: 3px; }
+
+  .hud-bottom {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  #hotbar { display: flex; gap: 6px; }
+  .slot {
+    width: 54px;
+    height: 58px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 10px;
+    color: var(--muted);
+    position: relative;
+  }
+  .slot.sel { border-color: var(--bloom); color: var(--ink); box-shadow: 0 0 0 1px rgba(182, 255, 110, 0.5), 0 0 18px rgba(182, 255, 110, 0.25); }
+  .slot .num { position: absolute; top: 2px; left: 5px; font-size: 9px; opacity: 0.7; }
+  .slot .swatch { width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.4); }
+  #hint { font-size: 12px; color: var(--muted); background: rgba(10, 8, 18, 0.6); padding: 4px 10px; border-radius: 8px; }
+
+  #crosshair {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 18px;
+    height: 18px;
+    margin: -9px 0 0 -9px;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  #crosshair.on { opacity: 0.9; }
+  #crosshair::before, #crosshair::after {
+    content: "";
+    position: absolute;
+    background: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+  }
+  #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  #crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+
+  #toast {
+    position: absolute;
+    left: 50%;
+    top: 84px;
+    transform: translateX(-50%);
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-size: 14px;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  #toast.on { opacity: 1; }
+
+  /* ---------- Title / end screens ---------- */
+  .screen {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(120% 90% at 50% 8%, rgba(63, 38, 96, 0.55), rgba(8, 6, 16, 0.92));
+    pointer-events: auto;
+  }
+  .screen.on { display: flex; }
+  .panel {
+    width: min(660px, 88vw);
+    max-height: 92vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+    background: rgba(18, 14, 33, 0.9);
+    border: 1px solid var(--edge);
+    border-radius: 18px;
+    padding: 26px 30px 24px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    text-align: center;
+  }
+  h1 {
+    margin: 0;
+    font-size: 52px;
+    letter-spacing: 0.06em;
+    line-height: 1.02;
+    background: linear-gradient(180deg, #eaffd0, var(--bloom) 55%, #63d8b6);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .subtitle { color: var(--muted); margin: 8px 0 18px; font-size: 15px; }
+  .howto { text-align: left; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; font-size: 13.5px; color: #ded9f2; margin: 0 auto 18px; max-width: 560px; }
+  .howto b { color: var(--bloom); font-weight: 600; }
+  .key { display: inline-block; min-width: 16px; padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); border: 1px solid var(--edge); font-size: 12px; }
+  .twist { color: #d9ffb8; background: rgba(182, 255, 110, 0.09); border: 1px solid rgba(182, 255, 110, 0.28); border-radius: 12px; padding: 11px 14px; font-size: 13.5px; margin-bottom: 20px; line-height: 1.45; }
+  button {
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: #101806;
+    background: linear-gradient(180deg, #d6ff9e, var(--bloom));
+    border: 0;
+    border-radius: 12px;
+    padding: 13px 34px;
+    cursor: pointer;
+    box-shadow: 0 10px 26px rgba(182, 255, 110, 0.25);
+  }
+  button:hover { filter: brightness(1.07); }
+  .foot { margin-top: 14px; font-size: 11.5px; color: rgba(169, 162, 200, 0.75); letter-spacing: 0.05em; }
+  #over h1 { font-size: 42px; }
+  #over h1.lose { background: linear-gradient(180deg, #ffd4dc, var(--warn) 60%, #a3344c); -webkit-background-clip: text; background-clip: text; }
+  .stats { display: flex; gap: 26px; justify-content: center; margin: 16px 0 20px; }
+  .stat .n { font-size: 26px; font-weight: 700; }
+  .stat .t { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; }
+  #pause-hint { font-size: 12.5px; color: var(--muted); margin-top: 12px; }
+
+  /* A laptop with a short window should still see the hotbar and the start button without scrolling
+     the whole page: tighten the panels and let the hotbar shrink instead of running off-screen. */
+  @media (max-width: 820px), (max-height: 620px) {
+    .hud-top { gap: 6px; font-size: 13px; }
+    .card { padding: 6px 9px; }
+    .big { font-size: 16px; }
+    #hp-bar { width: 92px; }
+    h1 { font-size: 38px; }
+    .panel { padding: 20px 22px 18px; }
+    .howto { grid-template-columns: 1fr; }
+    #hint { display: none; }
+    #hotbar { gap: 3px; }
+    .slot { width: 44px; height: 50px; font-size: 9px; }
+    .slot .swatch { width: 18px; height: 18px; }
+  }
+</style>
+</head>
+<body data-status="boot">
+<canvas id="view" aria-label="Block Bloom: a voxel world where planted seeds grow into flowers and trees"></canvas>
+
+<div id="hud" class="layer">
+  <div class="hud-top">
+    <div class="card">
+      <div class="label">Health</div>
+      <div class="big" id="hp-text">100</div>
+      <div id="hp-bar"><div id="hp-fill"></div></div>
+    </div>
+    <div class="card">
+      <div class="label">Bloom score</div>
+      <div class="big" id="score-text">0</div>
+      <div class="label" id="bloom-text">0 blooms</div>
+    </div>
+    <div class="card">
+      <div class="label">Blocks</div>
+      <div class="big" id="blocks-text">0</div>
+    </div>
+    <div class="card">
+      <div class="label">Time</div>
+      <div class="big" id="time-text">0:00</div>
+    </div>
+    <div class="card" id="goal">
+      <div class="label">Crystals</div>
+      <div class="big" id="crystal-text">0 / 10</div>
+      <div id="beacon-line">Find the Beacon's glow</div>
+    </div>
+  </div>
+  <div id="crosshair"></div>
+  <div id="toast"></div>
+  <div class="hud-bottom">
+    <div id="hint">Left click break &middot; Right click place &middot; <span class="key">1</span>-<span class="key">8</span> pick block</div>
+    <div id="hotbar"></div>
+  </div>
+</div>
+
+<div id="title" class="layer screen on">
+  <div class="panel">
+    <h1>BLOCK BLOOM</h1>
+    <div class="subtitle">A voxel garden you can mine, plant and grow</div>
+    <div class="twist">
+      <b>The Bloom rule:</b> nothing here regrows by itself &mdash; it grows. Place a <b>Seed</b> block on soil and wait:
+      it sprouts, then blooms into a Flower or a whole Tree. Harvest blooms for score, and replant the seeds they drop.
+    </div>
+    <div class="howto">
+      <div><b>Move</b> <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span></div>
+      <div><b>Jump</b> <span class="key">Space</span></div>
+      <div><b>Look</b> Mouse (click to lock)</div>
+      <div><b>Break block</b> Left click</div>
+      <div><b>Place block</b> Right click</div>
+      <div><b>Choose block</b> <span class="key">1</span>&ndash;<span class="key">8</span></div>
+      <div><b>Goal</b> Gather 10 Crystals</div>
+      <div><b>Win</b> Reach the Beacon with 10</div>
+    </div>
+    <button id="start-btn">START GARDENING</button>
+    <div class="foot">Watch your step: the islands float over an endless void.</div>
+  </div>
+</div>
+
+<div id="over" class="layer screen">
+  <div class="panel">
+    <h1 id="over-title">GAME OVER</h1>
+    <div class="subtitle" id="over-sub">You fell into the void.</div>
+    <div class="stats">
+      <div class="stat"><div class="n" id="over-score">0</div><div class="t">Score</div></div>
+      <div class="stat"><div class="n" id="over-blooms">0</div><div class="t">Blooms</div></div>
+      <div class="stat"><div class="n" id="over-crystals">0</div><div class="t">Crystals</div></div>
+      <div class="stat"><div class="n" id="over-time">0:00</div><div class="t">Time</div></div>
+    </div>
+    <button id="restart-btn">RESTART</button>
+    <div class="foot">Press R to restart at any time.</div>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

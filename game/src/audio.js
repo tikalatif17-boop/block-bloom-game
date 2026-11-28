@@ -1,0 +1,138 @@
+// Every sound is synthesised with WebAudio at play time: filtered noise for breaking and placing,
+// a rising arpeggio when a plant blooms, chimes for harvests, a low swell for the beacon. No audio
+// files ship with the game and nothing is fetched.
+export class SoundBoard {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.enabled = true;
+    this.noise = null;
+  }
+
+  // Browsers only allow audio after a gesture, so the game calls this from Start and click handlers.
+  unlock() {
+    if (!this.enabled) return;
+    if (!this.ctx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) {
+        this.enabled = false;
+        return;
+      }
+      this.ctx = new Ctx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.34;
+      this.master.connect(this.ctx.destination);
+      this.noise = this.makeNoiseBuffer();
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+
+  makeNoiseBuffer() {
+    const length = Math.floor(this.ctx.sampleRate * 0.5);
+    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
+    return buffer;
+  }
+
+  // A context can be closed by the browser (a page restored from the back/forward cache); every
+  // sound path checks this so a stale board goes quiet instead of throwing.
+  get ready() {
+    return Boolean(this.ctx && this.master && this.ctx.state !== 'closed');
+  }
+
+  get now() {
+    return this.ready ? this.ctx.currentTime : 0;
+  }
+
+  tone({ freq, to, type = 'sine', duration = 0.18, gain = 0.3, delay = 0 }) {
+    if (!this.ready) return;
+    const t0 = this.now + delay;
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t0 + duration);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(env).connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+
+  burst({ duration = 0.16, gain = 0.28, filter = 1400, sweep = 0, delay = 0 }) {
+    if (!this.ready || !this.noise) return;
+    const t0 = this.now + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(filter, t0);
+    if (sweep) band.frequency.exponentialRampToValueAtTime(Math.max(80, filter + sweep), t0 + duration);
+    band.Q.value = 1.2;
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(gain, t0);
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    src.connect(band).connect(env).connect(this.master);
+    src.start(t0);
+    src.stop(t0 + duration + 0.02);
+  }
+
+  breakBlock(id) {
+    const pitch = id === 8 ? 2200 : 700 + (id % 5) * 120;
+    this.burst({ filter: pitch, gain: 0.24, duration: 0.14, sweep: -400 });
+    this.tone({ freq: 180 + (id % 4) * 40, to: 90, type: 'triangle', duration: 0.1, gain: 0.1 });
+  }
+
+  placeBlock() {
+    this.burst({ filter: 900, gain: 0.2, duration: 0.09, sweep: 500 });
+    this.tone({ freq: 300, to: 420, type: 'square', duration: 0.07, gain: 0.07 });
+  }
+
+  sprout() {
+    this.tone({ freq: 520, to: 760, type: 'sine', duration: 0.16, gain: 0.12 });
+  }
+
+  bloomFlower() {
+    [660, 880, 1180].forEach((f, i) => this.tone({ freq: f, type: 'sine', duration: 0.22, gain: 0.14, delay: i * 0.07 }));
+  }
+
+  bloomTree() {
+    [330, 494, 660, 880].forEach((f, i) => {
+      this.tone({ freq: f, type: 'triangle', duration: 0.4, gain: 0.13, delay: i * 0.09 });
+    });
+  }
+
+  harvest(points) {
+    const base = points >= 15 ? 990 : 720;
+    this.tone({ freq: base, to: base * 1.5, type: 'sine', duration: 0.12, gain: 0.16 });
+    this.tone({ freq: base * 2, type: 'sine', duration: 0.18, gain: 0.07, delay: 0.05 });
+  }
+
+  crystal() {
+    [1046, 1318, 1568, 2093].forEach((f, i) => this.tone({ freq: f, type: 'sine', duration: 0.3, gain: 0.12, delay: i * 0.06 }));
+  }
+
+  jump() {
+    this.tone({ freq: 260, to: 420, type: 'sine', duration: 0.11, gain: 0.06 });
+  }
+
+  hurt() {
+    this.tone({ freq: 220, to: 70, type: 'sawtooth', duration: 0.28, gain: 0.16 });
+    this.burst({ filter: 500, gain: 0.18, duration: 0.2, sweep: -300 });
+  }
+
+  win() {
+    [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone({ freq: f, type: 'triangle', duration: 0.5, gain: 0.16, delay: i * 0.13 }));
+  }
+
+  lose() {
+    [392, 311, 247, 175].forEach((f, i) => this.tone({ freq: f, to: f * 0.92, type: 'sine', duration: 0.55, gain: 0.16, delay: i * 0.16 }));
+  }
+
+  beacon() {
+    this.tone({ freq: 132, to: 164, type: 'sine', duration: 1.4, gain: 0.1 });
+    this.tone({ freq: 264, type: 'sine', duration: 1.1, gain: 0.06, delay: 0.1 });
+  }
+}
